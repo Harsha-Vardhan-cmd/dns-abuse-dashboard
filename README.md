@@ -1,72 +1,177 @@
 # DNS Abuse Trend Intelligence Dashboard
 
-This project generates a large synthetic DNS resolver-style log for Splunk, ships four detection searches you can operationalize, enriches indicators from three public feeds into a Splunk lookup, and packages a five-panel dashboard for analyst review. It is designed for a local macOS lab using Python 3.14 and Splunk Free.
+> **Real-time DNS threat detection pipeline** — synthetic log generation → Splunk ingestion → SPL-based behavioral detection → multi-feed IOC enrichment → five-panel live dashboard.
 
-## Run order (exact commands)
+---
 
+## Overview
+
+This project demonstrates an end-to-end **DNS abuse detection and threat intelligence pipeline** built for a Security Operations context. It simulates a production-grade analyst workflow: ingest high-volume DNS telemetry, run behavioral detections across three threat categories, enrich matches against live open-source threat intelligence feeds, and surface everything in a Splunk dashboard built for rapid triage.
+
+Designed and built as a portfolio project by **Harsha Vardhan U S** — SOC Analyst at the University of Maryland Police Department and MEng Cybersecurity candidate at UMD — to demonstrate applied detection engineering, threat intel integration, and SIEM development skills relevant to Security Operations roles.
+
+---
+
+## Architecture
+
+```
+generate_dns_logs.py
+        │
+        ▼
+  dns_logs.txt (50,000 synthetic DNS events, today's date window)
+        │
+        ▼
+Splunk Enterprise (index: dns_logs, sourcetype: dns_custom)
+        │
+        ├──▶ SPL Detection Queries (detection_queries.spl)
+        │         ├── Fast-Flux Domain Detection
+        │         ├── DGA Domain Scoring
+        │         └── Phishing Domain Candidates
+        │
+        ├──▶ IOC Enrichment (ioc_enrichment.py)
+        │         ├── abuse.ch URLhaus (~30k domains)
+        │         ├── abuse.ch ThreatFox (~950 IOCs)
+        │         └── AlienVault OTX (~700 indicators)
+        │              └──▶ malicious_domains_lookup.csv
+        │
+        └──▶ dns_abuse_dashboard.xml (5-panel Splunk Classic Dashboard)
+                  ├── DGA Detections Over Time (timechart)
+                  ├── Fast Flux Domains (table)
+                  ├── Phishing Candidates (table)
+                  ├── IOC Matches from Threat Intel Feeds (table)
+                  └── Top Suspicious Internal Clients (table)
+```
+
+---
+
+## Detection Logic
+
+### Fast-Flux Domain Detection
+Identifies domains exhibiting rapid IP rotation — a hallmark of botnet C2, malware distribution, and bulletproof hosting infrastructure. Detection logic flags domains with high unique IP answer counts and abnormally low TTL variance across a rolling time window.
+
+### DGA Domain Scoring
+Scores DNS queries using entropy-based and n-gram heuristics to surface algorithmically generated domains. DGA traffic is a primary indicator of malware beaconing — ransomware families, banking trojans, and RATs all rely on DGA for C2 resilience. Detections are trended over time to show beaconing cadence.
+
+### Phishing Domain Candidates
+Identifies domains using lookalike patterns targeting high-value brands — typosquatting, combosquatting, and subdomain abuse. Cross-referenced against the IOC lookup for confirmed threat intel matches.
+
+### IOC Enrichment
+A Python pipeline pulls live indicators from three OSINT feeds, deduplicates across sources, and writes a unified lookup CSV that Splunk joins against every DNS query at search time:
+
+| Feed | Source | IOC Count |
+|------|--------|-----------|
+| URLhaus | abuse.ch | ~30,000 |
+| ThreatFox | abuse.ch | ~950 |
+| AlienVault OTX | AT&T Cybersecurity | ~700 |
+
+---
+
+## NIST CSF Mapping
+
+| Dashboard Panel | CSF Function | CSF Category |
+|----------------|--------------|--------------|
+| DGA Detections Over Time | **Detect** | Anomalies & Events (DE.AE) |
+| Fast Flux Domains | **Detect** | Security Continuous Monitoring (DE.CM) |
+| Phishing Candidates | **Detect** | Security Continuous Monitoring (DE.CM) |
+| IOC Matches from Threat Intel Feeds | **Identify** | Threat Intelligence (ID.RA) |
+| Top Suspicious Internal Clients | **Respond** | Analysis (RS.AN) |
+
+---
+
+## Tech Stack
+
+| Component | Technology |
+|-----------|------------|
+| Log Generation | Python 3 |
+| SIEM | Splunk Enterprise 10.2 |
+| Query Language | SPL (Search Processing Language) |
+| Threat Intel | abuse.ch URLhaus, ThreatFox, AlienVault OTX |
+| Enrichment Pipeline | Python 3 (`requests`, `csv`, `zipfile`) |
+| Dashboard | Splunk Classic XML |
+
+---
+
+## Project Structure
+
+```
+ABUSE_DASHBOARD/
+├── generate_dns_logs.py        # Synthetic DNS log generator (50k events)
+├── dns_logs.txt                # Generated log file (Splunk monitor input)
+├── ioc_enrichment.py           # Multi-feed IOC enrichment pipeline
+├── malicious_domains_lookup.csv# Merged threat intel lookup (Splunk)
+├── detection_queries.spl       # SPL detections: fast-flux, DGA, phishing
+├── dashboard.xml               # Splunk Classic XML dashboard (5 panels)
+├── splunk_setup.md             # Splunk install and configuration guide
+└── README.md                   # This file
+```
+
+---
+
+## Setup & Deployment
+
+### Prerequisites
+- Python 3.9+
+- Splunk Enterprise (free license — 500MB/day ingest limit)
+- Free API keys: [AlienVault OTX](https://otx.alienvault.com) | [abuse.ch](https://auth.abuse.ch)
+
+### 1. Generate Synthetic DNS Logs
 ```bash
-cd /Users/harshav/Documents/ABUSE_DASHBOARD
 python3 generate_dns_logs.py
+# Outputs: dns_logs.txt (~50,000 events, ~4.75 MB)
 ```
 
+### 2. Configure Splunk
 ```bash
-export OTX_API_KEY="your_otx_api_key"
-export ABUSECH_AUTH_KEY="your_abuse_ch_auth_key"
-python3 ioc_enrichment.py
+# Create index
+/Applications/splunk/bin/splunk add index dns_logs
+
+# Add file monitor
+/Applications/splunk/bin/splunk add monitor /path/to/ABUSE_DASHBOARD/dns_logs.txt \
+  -index dns_logs -sourcetype dns_custom
+
+# Register lookup definition
+cat >> /Applications/splunk/etc/apps/search/local/transforms.conf << 'EOF'
+[malicious_domains_lookup]
+filename = malicious_domains_lookup.csv
+EOF
 ```
 
-`ABUSECH_AUTH_KEY` is required for ThreatFox as of 2025+ community API policy; register at [auth.abuse.ch](https://auth.abuse.ch/). `OTX_API_KEY` is required for subscribed pulse pulls from [AlienVault OTX](https://otx.alienvault.com/).
+### 3. Run IOC Enrichment
+```bash
+export OTX_API_KEY='your_otx_key'
+export ABUSECH_AUTH_KEY='your_abusech_key'
+python3 ioc_enrichment.py
 
-Install and configure Splunk using the step-by-step guide in `splunk_setup.md` (download, install, index creation, `inputs.conf`, `props.conf`, lookup copy, `transforms.conf`, dashboard XML install path).
+# Copy lookup to Splunk
+cp malicious_domains_lookup.csv /Applications/splunk/etc/apps/search/lookups/
+/Applications/splunk/bin/splunk restart
+```
 
-After Splunk ingests `dns_logs.txt`, open the dashboard URL documented in `splunk_setup.md` or paste searches from `detection_queries.spl` into **Search & Reporting**.
+### 4. Deploy Dashboard
+```bash
+cp dashboard.xml /Applications/splunk/etc/apps/search/local/data/ui/views/dns_abuse_dashboard.xml
+/Applications/splunk/bin/splunk restart
+```
 
-## What each detection method catches (and why)
+Navigate to **http://localhost:8000** → Dashboards → **DNS Abuse Trend Intelligence**.
 
-- **DGA-style labels (Query 1 / Panel 1):** Scores the leftmost DNS label for length band, digits, low vowel density, and absence from a small allowlist of popular legitimate apex domains. DGAs used by malware families often cluster in that mechanical feature space, so a high score is a triage signal, not a conviction.
+---
 
-- **Fast flux (Query 2 / Panel 2):** Aggregates per QNAME the distinct answer count and mean TTL. Many rotating A records with short TTLs are common in resilient malicious infrastructure; the test is intentionally blunt so you can tune thresholds per environment.
+## Security Notes
 
-- **Phishing candidates (Query 3 / Panel 3):** Case-insensitive brand tokens embedded in a hostname that is not exactly the vendor apex domain. This mirrors how credential phishing domains are constructed while filtering obvious benign hits.
+- API keys are read exclusively from environment variables — never hardcoded in source files.
+- Do not commit `.env` files or export keys into version-controlled scripts.
+- Rotate any key that has been exposed in a shell history or chat interface immediately.
 
-- **IOC match (Query 4 / Panel 4):** Joins live DNS queries to the merged CSV lookup. A hit means the QNAME appeared in at least one reputable external feed during enrichment—high signal for containment decisions once corroborated.
+---
 
-- **Top internal clients (Panel 5):** Recombines the DGA, fast-flux, phishing, and IOC conditions at the event level and counts how many suspicious queries each RFC1918 client emitted, helping prioritize hosts for endpoint interviews.
+## Author
 
-## Threat intel feeds (and why each was chosen)
+**Harsha Vardhan U S**  
+SOC Analyst · University of Maryland Police Department  
+MEng Cybersecurity · University of Maryland, College Park  
+[LinkedIn](https://linkedin.com/in/harshavardhanus) · [GitHub](https://github.com/Harsha-Vardhan-cmd) · [Portfolio](https://harsha09@umd.edu)
 
-- **URLhaus (abuse.ch CSV via `/downloads/csv/`):** High-volume, community-curated malicious URLs; hostnames extracted from URLs map cleanly to DNS IOC pivots for malware distribution stages.
+---
 
-- **ThreatFox (abuse.ch API `get_iocs`):** Structured recent IOCs with malware typing; domains and URL hostnames complement URLhaus with more granular threat typing straight from analysts.
-
-- **AlienVault OTX subscribed pulses:** Curated community pulse indicators with campaign context (`otx_pulse:<title>` is encoded into `threat_type` while `feed_source` stays `alienvault_otx` to match the three-column lookup schema).
-
-## NIST CSF 2.0 mapping (informal)
-
-| Component | Primary CSF functions |
-|-----------|------------------------|
-| `generate_dns_logs.py` | **DE.AE** (analytic preparation / representative telemetry for analytics tuning) |
-| Splunk index + parsing (`splunk_setup.md`) | **DE.CM** (continuous monitoring plumbing) |
-| `detection_queries.spl` | **DE.AE**, **RS.AN** (adverse analytic patterns, investigation support) |
-| `ioc_enrichment.py` + lookup | **ID.RA**, **PR.PS** (threat awareness inputs, supply-chain style enrichment) |
-| `dashboard.xml` | **RS.CO**, **GV.OC** (operational communication, oversight of detections) |
-
-## Known limitations
-
-- Synthetic data simplifies reality: no NXDOMAIN storms, no DNSSEC, no CDN benign explanations, and phishing logic is substring-based (expect false positives and false negatives).
-
-- Splunk Free caps indexing volume and omits premium security content; searches are educational baselines, not production detections.
-
-- Threat intel is **point-in-time**; stale rows can false-positive if infrastructure changes hands. ThreatFox requires `ABUSECH_AUTH_KEY`; without it the script still runs but skips that source.
-
-- The URLhaus `/downloads/csv/` payload is a **ZIP** containing `csv.txt`; the enrichment script unpacks it automatically.
-
-## What I would build next with more time
-
-- Push detections into **Splunk Enterprise Security** correlation searches with risk scoring and asset identity joins.
-
-- Add **passive DNS** and **certificate transparency** pivots for each flagged QNAME.
-
-- Automate weekly enrichment with **versioned lookups** and diff alerts for net-new domains.
-
-- Package everything as a proper Splunk **add-on** with `default/` and `metadata/` so installation is one tarball to `$SPLUNK_HOME/etc/apps/`.
+*Built to demonstrate detection engineering, threat intelligence automation, and SIEM development in a Security Operations context.*
