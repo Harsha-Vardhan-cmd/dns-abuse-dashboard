@@ -1,0 +1,112 @@
+# ================================================================================
+# QUERY 1 — DGA (Domain Generation Algorithm) style hostname detection
+# ================================================================================
+# What it detects:
+#   Queries whose first DNS label resembles algorithmically generated names:
+#   constrained length, digits, low vowel ratio, and not in a short allowlist of
+#   common legitimate apex domains seen in typical enterprise resolver traffic.
+# Why the logic works:
+#   DGAs often emit labels in a narrow length band, mix letters and digits, and
+#   under-use vowels versus human-chosen brands. The allowlist trims obvious
+#   false positives from popular SaaS and OS vendors.
+# What a positive means:
+#   Prioritize for resolver sinkhole review, sandbox DNS/HTTP correlation, and
+#   endpoint hunts—especially when volume spikes or time span is very tight.
+# ================================================================================
+
+index=dns_logs sourcetype=dns_custom
+| eval TTLnum=tonumber(TTL)
+| rex field=QUERY "^(?<first_label>[^\.]+)\."
+| eval flen=len(first_label)
+| eval vowel_stripped=replace(first_label,"[^aeiouAEIOU]","")
+| eval vowel_count=len(vowel_stripped)
+| eval score=0
+| eval score=if(flen>=10 AND flen<=20,score+1,score)
+| eval score=if(match(first_label,"[0-9]"),score+1,score)
+| eval score=if(vowel_count<2,score+1,score)
+| eval known_legit=if(match(QUERY,"^(google\.com|github\.com|netflix\.com|spotify\.com|stackoverflow\.com|cloudflare\.com|amazon\.com|microsoft\.com|apple\.com|dropbox\.com|reddit\.com|twitter\.com|facebook\.com|instagram\.com|linkedin\.com|wikipedia\.org|mozilla\.org|adobe\.com|salesforce\.com|oracle\.com)$"),1,0)
+| eval score=if(known_legit==0,score+1,score)
+| where score>=3
+| stats max(score) as score count as query_count earliest(_time) as first_seen latest(_time) as last_seen by QUERY
+| eval domain=QUERY
+| table domain score query_count first_seen last_seen
+| sort - score - query_count
+
+
+# ================================================================================
+# QUERY 2 — Fast-flux style DNS (many IPs, short TTL)
+# ================================================================================
+# What it detects:
+#   Domains that map to many distinct A answers while keeping TTL averages low,
+#   a combination typical of fast-flux and some resilient malicious hosting.
+# Why the logic works:
+#   Benign CDNs can have many A records, but paired with chronically short TTLs
+#   across a large sample, the pattern is a practical SOC prioritization signal
+#   for lab and controlled synthetic feeds.
+# What a positive means:
+#   Higher suspicion for phishing delivery, C2, or staging—correlate with
+#   HTTP proxy logs and endpoint behavior before blocking major SaaS domains.
+# ================================================================================
+
+index=dns_logs sourcetype=dns_custom
+| eval TTLnum=tonumber(TTL)
+| stats dc(ANSWER) as unique_ips avg(TTLnum) as avg_ttl earliest(_time) as first_seen latest(_time) as last_seen by QUERY
+| where unique_ips>10 AND avg_ttl<300
+| eval domain=QUERY
+| table domain unique_ips avg_ttl first_seen last_seen
+| sort - unique_ips
+
+
+# ================================================================================
+# QUERY 3 — Phishing-style brand substring in non-canonical hostnames
+# ================================================================================
+# What it detects:
+#   Case-insensitive brand tokens embedded in malicious-looking FQDNs while
+#   excluding exact matches to the primary legitimate apex domains.
+# Why the logic works:
+#   Credential phishing frequently registers hosts that include brand strings
+#   plus misleading words or TLDs. Exact apex matches are expected benign noise.
+# What a positive means:
+#   Candidate phishing for blocklist review, user education, and takedown—
+#   confirm with reputation services before wide production blocks.
+# ================================================================================
+
+index=dns_logs sourcetype=dns_custom
+| eval qlower=lower(QUERY)
+| eval matched_brand=case(
+    like(qlower,"%paypal%") AND qlower!="paypal.com","paypal",
+    like(qlower,"%netflix%") AND qlower!="netflix.com","netflix",
+    like(qlower,"%amazon%") AND qlower!="amazon.com","amazon",
+    like(qlower,"%microsoft%") AND qlower!="microsoft.com","microsoft",
+    like(qlower,"%apple%") AND qlower!="apple.com","apple",
+    like(qlower,"%google%") AND qlower!="google.com","google",
+    like(qlower,"%bankofamerica%") AND qlower!="bankofamerica.com","bankofamerica",
+    1==1,null())
+| where isnotnull(matched_brand)
+| stats count as query_count by QUERY matched_brand
+| eval domain=QUERY
+| table domain query_count matched_brand
+| sort - query_count
+
+
+# ================================================================================
+# QUERY 4 — IOC enrichment match (threat intel lookup)
+# ================================================================================
+# What it detects:
+#   DNS QNAMEs present in malicious_domains_lookup.csv (URLhaus hostnames,
+#   ThreatFox domains/URLs, and OTX subscribed pulse domains/hostnames).
+# Why the logic works:
+#   External feeds encode infrastructure observed in global telemetry; a QNAME
+#   match is a high-signal pivot from DNS to malware context and campaigns.
+# What a positive means:
+#   Containment-priority: isolate client, preserve artifacts, expand hunts in the
+#   same time window; corroborate due to possible sinkholes or shared hosting.
+# ================================================================================
+
+index=dns_logs sourcetype=dns_custom
+| lookup malicious_domains_lookup domain as QUERY OUTPUT threat_type feed_source
+| where isnotnull(threat_type)
+| eval client_ip=CLIENT
+| table _time client_ip QUERY threat_type feed_source
+| rename QUERY as domain
+| sort - _time

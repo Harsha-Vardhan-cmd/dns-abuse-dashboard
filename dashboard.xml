@@ -1,0 +1,159 @@
+<dashboard theme="dark">
+  <label>DNS Abuse Trend Intelligence</label>
+  <description>Synthetic DNS lab: DGA scoring, fast flux, phishing candidates, IOC matches, and noisy internal clients.</description>
+
+  <row>
+    <panel>
+      <title>DGA Detections Over Time</title>
+      <chart>
+        <search>
+          <query><![CDATA[index=dns_logs sourcetype=dns_custom
+| rex field=QUERY "^(?<first_label>[^\.]+)\."
+| eval flen=len(first_label)
+| eval vowel_stripped=replace(first_label,"[^aeiouAEIOU]","")
+| eval vowel_count=len(vowel_stripped)
+| eval score=0
+| eval score=if(flen>=10 AND flen<=20,score+1,score)
+| eval score=if(match(first_label,"[0-9]"),score+1,score)
+| eval score=if(vowel_count<2,score+1,score)
+| eval known_legit=if(match(QUERY,"^(google\.com|github\.com|netflix\.com|spotify\.com|stackoverflow\.com|cloudflare\.com|amazon\.com|microsoft\.com|apple\.com|dropbox\.com|reddit\.com|twitter\.com|facebook\.com|instagram\.com|linkedin\.com|wikipedia\.org|mozilla\.org|adobe\.com|salesforce\.com|oracle\.com)$"),1,0)
+| eval score=if(known_legit==0,score+1,score)
+| where score>=3
+| timechart span=1h count
+]]></query>
+          <earliest>-2d@d</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="charting.chart">column</option>
+        <option name="charting.axisTitleX.text">Time</option>
+        <option name="charting.axisTitleY.text">DGA-scored queries</option>
+      </chart>
+    </panel>
+  </row>
+
+  <row>
+    <panel>
+      <title>Fast Flux Domains</title>
+      <table>
+        <search>
+          <query><![CDATA[index=dns_logs sourcetype=dns_custom
+| eval TTLnum=tonumber(TTL)
+| stats dc(ANSWER) as unique_ips avg(TTLnum) as avg_ttl earliest(_time) as first_seen latest(_time) as last_seen by QUERY
+| where unique_ips>10 AND avg_ttl<300
+| eval domain=QUERY
+| table domain unique_ips avg_ttl first_seen last_seen
+| sort - unique_ips]]></query>
+          <earliest>-2d@d</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="count">50</option>
+        <option name="dataOverlayMode">none</option>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+
+  <row>
+    <panel>
+      <title>Phishing Domain Candidates</title>
+      <table>
+        <search>
+          <query><![CDATA[index=dns_logs sourcetype=dns_custom
+| eval qlower=lower(QUERY)
+| eval matched_brand=case(
+    like(qlower,"%paypal%") AND qlower!="paypal.com","paypal",
+    like(qlower,"%netflix%") AND qlower!="netflix.com","netflix",
+    like(qlower,"%amazon%") AND qlower!="amazon.com","amazon",
+    like(qlower,"%microsoft%") AND qlower!="microsoft.com","microsoft",
+    like(qlower,"%apple%") AND qlower!="apple.com","apple",
+    like(qlower,"%google%") AND qlower!="google.com","google",
+    like(qlower,"%bankofamerica%") AND qlower!="bankofamerica.com","bankofamerica",
+    1==1,null())
+| where isnotnull(matched_brand)
+| stats count as query_count by QUERY matched_brand
+| eval domain=QUERY
+| table domain query_count matched_brand
+| sort - query_count]]></query>
+          <earliest>-2d@d</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="count">100</option>
+        <option name="dataOverlayMode">none</option>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+
+  <row>
+    <panel>
+      <title>IOC Matches from Threat Intel Feeds</title>
+      <table>
+        <search>
+          <query><![CDATA[index=dns_logs sourcetype=dns_custom
+| lookup malicious_domains_lookup domain as QUERY OUTPUT threat_type feed_source
+| where isnotnull(threat_type)
+| eval "client IP"=CLIENT
+| eval domain=QUERY
+| eval "threat type"=threat_type
+| eval "feed source"=feed_source
+| table _time "client IP" domain "threat type" "feed source"
+| sort - _time]]></query>
+          <earliest>-2d@d</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="count">100</option>
+        <option name="dataOverlayMode">none</option>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+
+  <row>
+    <panel>
+      <title>Top Suspicious Internal Clients</title>
+      <table>
+        <search>
+          <query><![CDATA[index=dns_logs sourcetype=dns_custom
+| eval TTLnum=tonumber(TTL)
+| eventstats dc(ANSWER) as uips avg(TTLnum) as attl by QUERY
+| eval suspicious=0
+| rex field=QUERY "^(?<first_label>[^\.]+)\."
+| eval flen=len(first_label)
+| eval vowel_stripped=replace(first_label,"[^aeiouAEIOU]","")
+| eval vowel_count=len(vowel_stripped)
+| eval score=0
+| eval score=if(flen>=10 AND flen<=20,score+1,score)
+| eval score=if(match(first_label,"[0-9]"),score+1,score)
+| eval score=if(vowel_count<2,score+1,score)
+| eval known_legit=if(match(QUERY,"^(google\.com|github\.com|netflix\.com|spotify\.com|stackoverflow\.com|cloudflare\.com|amazon\.com|microsoft\.com|apple\.com|dropbox\.com|reddit\.com|twitter\.com|facebook\.com|instagram\.com|linkedin\.com|wikipedia\.org|mozilla\.org|adobe\.com|salesforce\.com|oracle\.com)$"),1,0)
+| eval score=if(known_legit==0,score+1,score)
+| eval suspicious=if(score>=3,1,suspicious)
+| eval suspicious=if(uips>10 AND attl<300,1,suspicious)
+| eval qlower=lower(QUERY)
+| eval matched_brand=case(
+    like(qlower,"%paypal%") AND qlower!="paypal.com","paypal",
+    like(qlower,"%netflix%") AND qlower!="netflix.com","netflix",
+    like(qlower,"%amazon%") AND qlower!="amazon.com","amazon",
+    like(qlower,"%microsoft%") AND qlower!="microsoft.com","microsoft",
+    like(qlower,"%apple%") AND qlower!="apple.com","apple",
+    like(qlower,"%google%") AND qlower!="google.com","google",
+    like(qlower,"%bankofamerica%") AND qlower!="bankofamerica.com","bankofamerica",
+    1==1,null())
+| eval suspicious=if(isnotnull(matched_brand),1,suspicious)
+| lookup malicious_domains_lookup domain as QUERY OUTPUT threat_type as ioc_tt
+| eval suspicious=if(isnotnull(ioc_tt),1,suspicious)
+| where suspicious=1
+| stats count as suspicious_query_count by CLIENT
+| eval "client IP"=CLIENT
+| table "client IP" suspicious_query_count
+| sort - suspicious_query_count]]></query>
+          <earliest>-2d@d</earliest>
+          <latest>now</latest>
+        </search>
+        <option name="count">50</option>
+        <option name="dataOverlayMode">none</option>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+</dashboard>
