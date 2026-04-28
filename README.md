@@ -4,7 +4,7 @@ End-to-end DNS threat detection pipeline — 50,000 synthetic DNS events ingeste
 
 **[View Project Page →](https://harsha-vardhan-cmd.github.io/dns-abuse-dashboard/)**
 
-![Dashboard](screenshot_dga.png)
+![Dashboard](screenshot_page.png)
 
 ## Stack
 `Python 3` `Splunk Enterprise` `SPL` `abuse.ch` `AlienVault OTX` `MITRE ATT&CK` `NIST CSF`
