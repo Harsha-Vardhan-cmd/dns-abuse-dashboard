@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DNS Abuse Trend Intelligence Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0d0d0d;
+    --surface: #141414;
+    --border: #222;
+    --green: #4ade80;
+    --green-muted: #166534;
+    --text: #d4d4d4;
+    --text-dim: #555;
+    --text-mid: #888;
+    --mono: 'JetBrains Mono', monospace;
+    --sans: 'IBM Plex Sans', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); max-width: 860px; margin: 0 auto; padding: 4rem 2rem 6rem; line-height: 1.6; }
+  .topbar { font-family: var(--mono); font-size: 0.7rem; color: var(--text-dim); border-bottom: 1px solid var(--border); padding-bottom: 1rem; margin-bottom: 3rem; display: flex; justify-content: space-between; }
+  .topbar span { color: var(--green); }
+  h1 { font-family: var(--sans); font-size: 2rem; font-weight: 600; color: #fff; letter-spacing: -0.02em; margin-bottom: 0.5rem; opacity: 0; animation: fadeIn 0.5s ease forwards 0.1s; }
+  .subtitle { font-family: var(--mono); font-size: 0.78rem; color: var(--text-mid); margin-bottom: 2rem; opacity: 0; animation: fadeIn 0.5s ease forwards 0.2s; }
+  .badges { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 3rem; opacity: 0; animation: fadeIn 0.5s ease forwards 0.3s; }
+  .badge { font-family: var(--mono); font-size: 0.65rem; padding: 0.25rem 0.6rem; border: 1px solid var(--border); color: var(--text-mid); letter-spacing: 0.05em; }
+  .badge.green { border-color: var(--green-muted); color: var(--green); }
+  .section { margin-bottom: 3rem; opacity: 0; animation: fadeIn 0.5s ease forwards 0.4s; }
+  h2 { font-family: var(--mono); font-size: 0.7rem; color: var(--text-dim); letter-spacing: 0.2em; text-transform: uppercase; margin-bottom: 1.25rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+  p { font-size: 0.92rem; color: var(--text-mid); margin-bottom: 1rem; max-width: 680px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border); margin-bottom: 3rem; opacity: 0; animation: fadeIn 0.5s ease forwards 0.35s; }
+  .stat { background: var(--surface); padding: 1.25rem; }
+  .stat-num { font-family: var(--mono); font-size: 1.5rem; color: var(--green); display: block; margin-bottom: 0.25rem; }
+  .stat-label { font-family: var(--mono); font-size: 0.62rem; color: var(--text-dim); letter-spacing: 0.1em; text-transform: uppercase; }
+  .pipeline { font-family: var(--mono); font-size: 0.75rem; color: var(--text-mid); background: var(--surface); border: 1px solid var(--border); padding: 1.5rem; line-height: 2; }
+  .pipeline .step { display: flex; align-items: center; gap: 1rem; }
+  .pipeline .arrow { color: var(--text-dim); min-width: 24px; }
+  .pipeline .name { color: #fff; min-width: 200px; }
+  .pipeline .detail { color: var(--text-dim); }
+  .screenshots { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--border); border: 1px solid var(--border); }
+  .shot { background: var(--surface); overflow: hidden; }
+  .shot img { width: 100%; display: block; filter: brightness(0.8); transition: filter 0.2s; }
+  .shot:hover img { filter: brightness(0.95); }
+  .shot.wide { grid-column: span 2; }
+  .shot-label { font-family: var(--mono); font-size: 0.62rem; color: var(--text-dim); padding: 0.5rem 0.75rem; letter-spacing: 0.1em; border-top: 1px solid var(--border); }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.75rem; }
+  th { text-align: left; color: var(--text-dim); font-weight: 400; padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--border); letter-spacing: 0.1em; font-size: 0.65rem; text-transform: uppercase; }
+  td { padding: 0.65rem 0.75rem; border-bottom: 1px solid #1a1a1a; color: var(--text-mid); }
+  tr:hover td { background: var(--surface); }
+  td:first-child { color: var(--text); }
+  td.green { color: var(--green); }
+  .det-list { list-style: none; }
+  .det-list li { padding: 1rem 0; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 100px 1fr; gap: 1.5rem; align-items: start; }
+  .det-list li:last-child { border-bottom: none; }
+  .det-tag { font-family: var(--mono); font-size: 0.65rem; color: var(--green); letter-spacing: 0.1em; padding-top: 0.1rem; }
+  .det-title { font-size: 0.88rem; color: #fff; margin-bottom: 0.3rem; font-weight: 500; }
+  .det-desc { font-size: 0.82rem; color: var(--text-mid); line-height: 1.6; }
+  .det-att { font-family: var(--mono); font-size: 0.62rem; color: var(--text-dim); margin-top: 0.4rem; }
+  .author { border: 1px solid var(--border); padding: 1.5rem; display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+  .author-name { font-size: 0.95rem; font-weight: 600; color: #fff; margin-bottom: 0.2rem; }
+  .author-meta { font-family: var(--mono); font-size: 0.68rem; color: var(--text-dim); line-height: 1.8; }
+  .author-links { display: flex; gap: 0.75rem; }
+  a.link { font-family: var(--mono); font-size: 0.68rem; color: var(--text-dim); text-decoration: none; border: 1px solid var(--border); padding: 0.3rem 0.75rem; transition: all 0.15s; }
+  a.link:hover { color: var(--green); border-color: var(--green-muted); }
+  .footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 0.65rem; color: var(--text-dim); display: flex; justify-content: space-between; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  @media (max-width: 600px) {
+    .stats { grid-template-columns: 1fr 1fr; }
+    .screenshots { grid-template-columns: 1fr; }
+    .shot.wide { grid-column: span 1; }
+    .det-list li { grid-template-columns: 1fr; gap: 0.25rem; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <span>dns-abuse-dashboard</span>
+  <span>Python · Splunk · SPL · OSINT</span>
+</div>
+
+<h1>DNS Abuse Trend Intelligence Dashboard</h1>
+<p class="subtitle">Synthetic DNS log pipeline → behavioral detections → live IOC enrichment → Splunk dashboard</p>
+
+<div class="badges">
+  <span class="badge green">Python 3</span>
+  <span class="badge green">Splunk Enterprise</span>
+  <span class="badge">NIST CSF</span>
+  <span class="badge">MITRE ATT&CK</span>
+  <span class="badge">abuse.ch</span>
+  <span class="badge">AlienVault OTX</span>
+</div>
+
+<div class="stats">
+  <div class="stat"><span class="stat-num">50K</span><span class="stat-label">DNS Events</span></div>
+  <div class="stat"><span class="stat-num">31,986</span><span class="stat-label">IOCs Enriched</span></div>
+  <div class="stat"><span class="stat-num">3</span><span class="stat-label">Threat Classes</span></div>
+  <div class="stat"><span class="stat-num">5</span><span class="stat-label">Dashboard Panels</span></div>
+</div>
+
+<div class="section">
+  <h2>Overview</h2>
+  <p>End-to-end DNS threat detection pipeline built to demonstrate detection engineering and SIEM development in a Security Operations context. Generates high-volume synthetic DNS telemetry, runs behavioral detections across three threat categories, enriches matches against live open-source threat intelligence, and surfaces everything in a five-panel Splunk dashboard.</p>
+</div>
+
+<div class="section">
+  <h2>Pipeline</h2>
+  <div class="pipeline">
+    <div class="step"><span class="arrow">01</span><span class="name">generate_dns_logs.py</span><span class="detail">→ 50,000 DNS events, today's timestamps</span></div>
+    <div class="step"><span class="arrow">02</span><span class="name">Splunk ingest</span><span class="detail">→ index: dns_logs · sourcetype: dns_custom</span></div>
+    <div class="step"><span class="arrow">03</span><span class="name">detection_queries.spl</span><span class="detail">→ fast-flux · DGA scoring · phishing candidates</span></div>
+    <div class="step"><span class="arrow">04</span><span class="name">ioc_enrichment.py</span><span class="detail">→ URLhaus + ThreatFox + OTX → 31,986 indicators</span></div>
+    <div class="step"><span class="arrow">05</span><span class="name">dashboard.xml</span><span class="detail">→ 5-panel Splunk Classic dashboard</span></div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Dashboard</h2>
+  <div class="screenshots">
+    <div class="shot wide">
+      <img src="screenshot_dga.png" alt="DGA Detections">
+      <div class="shot-label">DGA DETECTIONS OVER TIME</div>
+    </div>
+    <div class="shot">
+      <img src="screenshot_fastflux.png" alt="Fast Flux Domains">
+      <div class="shot-label">FAST FLUX DOMAINS</div>
+    </div>
+    <div class="shot">
+      <img src="screenshot_phishing.png" alt="Phishing Candidates">
+      <div class="shot-label">PHISHING CANDIDATES</div>
+    </div>
+  </div>
+</div>
+
+<div class="section">
+  <h2>Detection Logic</h2>
+  <ul class="det-list">
+    <li>
+      <span class="det-tag">FAST-FLUX</span>
+      <div>
+        <div class="det-title">Rapid IP Rotation Detection</div>
+        <div class="det-desc">Flags domains with high unique IP answer counts and low TTL variance across a rolling window — hallmark of botnet C2 and bulletproof hosting infrastructure.</div>
+        <div class="det-att">T1568.001 · Fast Flux DNS</div>
+      </div>
+    </li>
+    <li>
+      <span class="det-tag">DGA</span>
+      <div>
+        <div class="det-title">Algorithmic Domain Scoring</div>
+        <div class="det-desc">Entropy-based and n-gram heuristics surface algorithmically generated domains used by ransomware, banking trojans, and RATs for C2 resilience.</div>
+        <div class="det-att">T1568.002 · Domain Generation Algorithms</div>
+      </div>
+    </li>
+    <li>
+      <span class="det-tag">PHISHING</span>
+      <div>
+        <div class="det-title">Lookalike Domain Identification</div>
+        <div class="det-desc">Typosquatting, combosquatting, and subdomain abuse patterns targeting high-value brands, cross-referenced against live IOC lookup.</div>
+        <div class="det-att">T1566.002 · Spearphishing Link</div>
+      </div>
+    </li>
+  </ul>
+</div>
+
+<div class="section">
+  <h2>Threat Intel Feeds</h2>
+  <table>
+    <thead><tr><th>Feed</th><th>Provider</th><th>IOCs</th><th>Type</th></tr></thead>
+    <tbody>
+      <tr><td>URLhaus</td><td>abuse.ch</td><td class="green">30,338</td><td>Malware distribution URLs</td></tr>
+      <tr><td>ThreatFox</td><td>abuse.ch</td><td class="green">948</td><td>C2 indicators, malware IOCs</td></tr>
+      <tr><td>AlienVault OTX</td><td>AT&T Cybersecurity</td><td class="green">700</td><td>Community threat pulses</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="section">
+  <h2>NIST CSF Mapping</h2>
+  <table>
+    <thead><tr><th>Panel</th><th>Function</th><th>Category</th></tr></thead>
+    <tbody>
+      <tr><td>DGA Detections Over Time</td><td>Detect</td><td>DE.AE — Anomalies & Events</td></tr>
+      <tr><td>Fast Flux Domains</td><td>Detect</td><td>DE.CM — Continuous Monitoring</td></tr>
+      <tr><td>Phishing Candidates</td><td>Detect</td><td>DE.CM — Continuous Monitoring</td></tr>
+      <tr><td>IOC Matches</td><td>Identify</td><td>ID.RA — Risk Assessment</td></tr>
+      <tr><td>Top Suspicious Clients</td><td>Respond</td><td>RS.AN — Analysis</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="section">
+  <h2>Author</h2>
+  <div class="author">
+    <div>
+      <div class="author-name">Harsha Vardhan U S</div>
+      <div class="author-meta">MEng Cybersecurity · University of Maryland, College Park<br>Targeting: Security Operations · Detection Engineering</div>
+    </div>
+    <div class="author-links">
+      <a href="https://github.com/Harsha-Vardhan-cmd" class="link">GitHub</a>
+      <a href="https://linkedin.com/in/harshavardhanus" class="link">LinkedIn</a>
+    </div>
+  </div>
+</div>
+
+<div class="footer">
+  <span>dns-abuse-dashboard · Python + Splunk Enterprise</span>
+  <span>github.com/Harsha-Vardhan-cmd</span>
+</div>
+
+</body>
+</html>
